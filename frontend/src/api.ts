@@ -1,9 +1,11 @@
 import type { Analysis, Corridor, Place, Trip } from './types'
 
 const apiRoot = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
+const apiBaseUrl = `${apiRoot}/api/v1/`
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${apiRoot}/api/v1/${path}`, init)
+  console.info('Backend API base URL:', new URL(apiBaseUrl, window.location.href).href)
+  const response = await fetch(`${apiBaseUrl}${path}`, init)
   const data = await response.json().catch(() => null)
   if (!response.ok || !data) {
     const error = data?.error
