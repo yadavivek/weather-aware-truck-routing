@@ -11,7 +11,7 @@ services:
       OPEN_METEO_GEOCODE_API_KEY: ${OPEN_METEO_GEOCODE_API_KEY:-}
       OPEN_METEO_API_KEY: ${OPEN_METEO_API_KEY:-}
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health/', timeout=3)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:10000/api/v1/health/', timeout=3)"]
       interval: 10s
       timeout: 5s
       retries: 5
