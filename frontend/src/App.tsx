@@ -86,7 +86,8 @@ export default function App() {
             setEnabled={setHeatmap} loading={weatherLoading} error={weatherError} retry={retryWeather} />
         </div>
       </div>
-      <footer>Forecasts and place search by <a href="https://open-meteo.com/">Open-Meteo</a>
+      <footer>Forecasts by <a href="https://www.weatherapi.com/">WeatherAPI.com</a>
+        <span>·</span> Place search by <a href="https://open-meteo.com/">Open-Meteo</a>
         <span>·</span> Driving routes by <a href="https://project-osrm.org/">OSRM</a>
         <span>·</span> <a href="https://www.openstreetmap.org/fixthemap">Report a map issue</a></footer>
     </main>

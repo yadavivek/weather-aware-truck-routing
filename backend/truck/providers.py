@@ -2,6 +2,7 @@ import hashlib
 import json
 import logging
 import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from math import ceil, isfinite
 from threading import Lock
@@ -13,8 +14,7 @@ from django.core.cache import cache
 from .checkpoints import Route
 
 log = logging.getLogger("truck")
-WEATHER_FIELDS = ("wind_speed_10m", "rain", "showers", "snowfall")
-BATCH_SIZE = 40
+WEATHER_API_FORECAST = "https://api.weatherapi.com/v1/forecast.json"
 PUBLIC_OSRM = "https://routing.openstreetmap.de/routed-car"
 _routing_lock = Lock()
 _last_public_route = float("-inf")
@@ -41,6 +41,11 @@ def fetch(provider, url, params):
                 code = None
             if code in ("NoRoute", "NoSegment"):
                 raise ProviderError("no_route", "No routable road connection exists for these locations.", 422)
+        if provider == "Weather" and response.status_code in (401, 403):
+            error = response.json().get("error", {})
+            if error.get("code") == 2007:
+                raise ProviderError("provider_quota", "WeatherAPI.com quota reached. Try again after it resets.", 503)
+            raise ProviderError("provider_config", "WeatherAPI.com rejected the configured API key or plan.", 503)
         response.raise_for_status()
         return response.json()
     except httpx.TimeoutException as exc:
@@ -144,50 +149,47 @@ def grid_key(point):
     return tuple(round(v, 3) for v in point)
 
 
-def weather_grid(points):
-    points = list(dict.fromkeys(map(grid_key, points)))
-    base = os.getenv("OPEN_METEO_URL", "https://api.open-meteo.com/v1/forecast")
-    api_key = os.getenv("OPEN_METEO_API_KEY")
-    keys = {p: cache_key("forecast", f"{base}:{p}") for p in points}
-    cached = cache.get_many(keys.values())
-    result = {p: cached[key] for p, key in keys.items() if key in cached}
-    missing = [p for p in points if p not in result]
-    deadline = monotonic() + 75
-    for start in range(0, len(missing), BATCH_SIZE):
-        if monotonic() > deadline:
-            raise ProviderError("provider_timeout", "Weather sampling timed out. Try wider spacing.", 504)
-        batch = missing[start:start + BATCH_SIZE]
-        params = {
-            "latitude": ",".join(str(p[1]) for p in batch),
-            "longitude": ",".join(str(p[0]) for p in batch),
-            "hourly": ",".join(WEATHER_FIELDS),
-            "wind_speed_unit": "mph",
-            "timeformat": "unixtime",
-            "timezone": "GMT",
-            "forecast_days": 8,
+def weather_forecast(point, api_key):
+    longitude, latitude = point
+    data = fetch("Weather", WEATHER_API_FORECAST, {
+        "key": api_key,
+        "q": f"{latitude},{longitude}",
+        "days": 3,
+    })
+    try:
+        return {
+            hour["time_epoch"]: (hour.get("wind_mph"), hour.get("precip_mm"), 0, hour.get("snow_cm"))
+            for day in data["forecast"]["forecastday"]
+            for hour in day["hour"]
         }
-        if api_key:
-            params["apikey"] = api_key
-        data = fetch("Weather", base, params)
-        rows = data if isinstance(data, list) else [data]
-        if len(rows) != len(batch):
-            raise ProviderError("provider_payload", "Weather returned an unexpected number of locations.")
-        for point, row in zip(batch, rows):
-            try:
-                hourly = row["hourly"]
-                units = row["hourly_units"]
-                hours = hourly["time"]
-                columns = []
-                for field, expected_unit in zip(WEATHER_FIELDS, ("mp/h", "mm", "mm", "cm")):
-                    values = hourly.get(field)
-                    if values is not None and units.get(field) != expected_unit:
-                        raise ValueError("Unexpected forecast units")
-                    columns.append(values if values is not None else [None] * len(hours))
-                series = dict(zip(hours, zip(*columns, strict=True), strict=True))
-            except (AttributeError, KeyError, TypeError, ValueError) as exc:
-                raise ProviderError("provider_payload", "Weather returned an invalid hourly series.") from exc
-            result[point] = series
-            cache.set(keys[point], series, 1200)
+    except (AttributeError, KeyError, TypeError) as exc:
+        raise ProviderError("provider_payload", "Weather returned an invalid hourly series.") from exc
+
+
+def weather_grid(points):
+    keys = {point: cache_key("weatherapi-forecast", str(point)) for point in map(grid_key, points)}
+    cached = cache.get_many(keys.values())
+    result = {point: cached[key] for point, key in keys.items() if key in cached}
+    missing = keys.keys() - result.keys()
+    if not missing:
+        return result
+
+    api_key = os.getenv("WEATHERAPI_API_KEY", "").strip()
+    if not api_key:
+        raise ProviderError("provider_config", "Weather forecast requires WEATHERAPI_API_KEY.", 503)
+
+    with ThreadPoolExecutor(max_workers=min(8, len(missing))) as executor:
+        forecasts = {executor.submit(weather_forecast, point, api_key): point for point in missing}
+        try:
+            for forecast in as_completed(forecasts, timeout=75):
+                point = forecasts[forecast]
+                result[point] = forecast.result()
+                cache.set(keys[point], result[point], 1200)
+        except TimeoutError as exc:
+            raise ProviderError("provider_timeout", "Weather sampling timed out. Try wider spacing.", 504) from exc
+        finally:
+            for forecast in forecasts:
+                forecast.cancel()
     return result
 
 

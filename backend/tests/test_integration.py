@@ -31,17 +31,20 @@ class ProviderTests(SimpleTestCase):
         self.assertEqual(routing((0, 0), (1, 0)), result)
         upstream.assert_called_once()
 
+    @patch.dict("os.environ", {"WEATHERAPI_API_KEY": "test-key"})
     @patch("truck.providers.fetch")
     def test_weather_units_eta_and_cache(self, upstream):
         hour = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
-        upstream.return_value = {
-            "hourly_units": {"wind_speed_10m": "mp/h", "rain": "mm", "showers": "mm", "snowfall": "cm"},
-            "hourly": {"time": [int(hour.timestamp()), int(hour.timestamp()) + 3600],
-                       "wind_speed_10m": [10, 48], "rain": [0, 20], "showers": [0, 5.4],
-                       "snowfall": [None, 2.54]},
-        }
+        upstream.return_value = {"forecast": {"forecastday": [{"hour": [
+            {"time_epoch": int(hour.timestamp()), "wind_mph": 10, "precip_mm": 0},
+            {"time_epoch": int(hour.timestamp()) + 3600, "wind_mph": 48,
+             "precip_mm": 25.4, "snow_cm": 2.54},
+        ]}]}}
         point = (10.54321, 20.1234)
         grid = weather_grid([point, point])
+        self.assertEqual(upstream.call_args.args[-1], {
+            "key": "test-key", "q": "20.123,10.543", "days": 3,
+        })
         sample = observation(grid, point, hour + timedelta(minutes=15))
         self.assertEqual(sample.wind_mph, 48)
         self.assertEqual(sample.rain_in_hr, 1)

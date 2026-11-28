@@ -13,7 +13,7 @@ docker compose up --build
 
 Open [the dashboard](http://localhost:8080). The Nginx container serves the React build and proxies `/api/` to Django. [Health](http://localhost:8080/api/v1/health/) checks that the API process is serving requests.
 
-Try New York, NY to Philadelphia, PA, departing at the suggested time with a 35,000 lb load and 25 mi checkpoints. The actual route count and forecasts depend on the providers. Default endpoints use live OSRM and Open-Meteo services for low-volume evaluation. The built-in driving profile lacks commercial truck clearance, weight and access checks.
+Set `WEATHERAPI_API_KEY` in `.env` for Docker Compose or export it before starting Django locally. Get a free key from [WeatherAPI.com](https://www.weatherapi.com/pricing). Try New York, NY to Philadelphia, PA, departing at the suggested time with a 35,000 lb load and 25 mi checkpoints. The actual route count and forecasts depend on the providers. The built-in driving profile lacks commercial truck clearance, weight and access checks.
 
 ## Run without Docker
 
